@@ -8,6 +8,7 @@ class BleBoxPlatform {
         this.log = log;
         this.config = config;
         this.startNextScanDelayInMin = Number(this.config["NEXT_SCAN_DELAY_IN_MIN"]) || 0;
+        this.additionalSubnets = this.config["SUBNET"] || [];
         this.ipList = [];
         this.scanNextIpDelayInMs = 100;
         this.accessoriesWrapperList = [];
@@ -46,16 +47,28 @@ class BleBoxPlatform {
     };
 
     prepareIpListToScan() {
+        this.log("Preparing IP list for BleBox device discovery...");
+        
+        // Scan local network interfaces
         var interfaces = os.networkInterfaces();
         for (var i in interfaces) {
             for (var j in interfaces[i]) {
                 var netInterface = interfaces[i][j];
                 if (netInterface.family === 'IPv4' && !netInterface.internal) {
+                    this.log("Adding IPs from local network interface %s (%s/%s)", i, netInterface.address, netInterface.netmask);
                     this.addIpsFromInterface(netInterface);
                     break;
                 }
             }
         }
+        
+        // Scan additional configured subnets
+        if (this.additionalSubnets && this.additionalSubnets.length > 0) {
+            this.log("Additional subnets configured: %s", this.additionalSubnets.join(', '));
+            this.addIpsFromAdditionalSubnets();
+        }
+        
+        this.log("Total IP addresses to scan: %s", this.ipList.length);
     };
 
     addIpsFromInterface(netInterface) {
@@ -66,7 +79,7 @@ class BleBoxPlatform {
             maskBitsCount += (((maskNode >>> 0).toString(2)).match(/1/g) || []).length;
         }
         if (maskBitsCount > 16 && maskBitsCount < 32) {
-            var ipNumber = ipStringToNumber(netInterface.address);
+            var ipNumber = this.ipStringToNumber(netInterface.address);
             if (ipNumber) {
                 var firstPossibleIpNumber = ipNumber & ((-1 << (32 - maskBitsCount))); //network address
                 var lastPossibleIpNumber = firstPossibleIpNumber + Math.pow(2, (32 - maskBitsCount)) - 1; // broadcast address
@@ -75,35 +88,89 @@ class BleBoxPlatform {
                 // add all addresses except network and broadcast
                 for (var j = 1; j < possibleIpAddressesCount; j++) {
                     var currentIpNumber = firstPossibleIpNumber + j;
-                    var currentIpString = ipNumberToString(currentIpNumber);
+                    var currentIpString = this.ipNumberToString(currentIpNumber);
                     if (this.ipList.indexOf(currentIpString) === -1) {
                         this.ipList.push(currentIpString);
                     }
                 }
             }
         }
+    };
 
-        function ipNumberToString(ipNumber) {
-            var byte1 = (ipNumber >>> 24);
-            var byte2 = (ipNumber >>> 16) & 255;
-            var byte3 = (ipNumber >>> 8) & 255;
-            var byte4 = ipNumber & 255;
-            return (byte1 + '.' + byte2 + '.' + byte3 + '.' + byte4);
+    addIpsFromAdditionalSubnets() {
+        if (!Array.isArray(this.additionalSubnets)) {
+            return;
         }
-
-        function ipStringToNumber(ipString) {
-            var split = ipString.split('.', 4);
-            if (split.length === 4) {
-                var myInt = (
-                    parseFloat(split[0] * 16777216)    /* 2^24 */
-                    + parseFloat(split[1] * 65536)        /* 2^16 */
-                    + parseFloat(split[2] * 256)        /* 2^8  */
-                    + parseFloat(split[3])
-                );
-                return myInt;
+        
+        for (var i = 0; i < this.additionalSubnets.length; i++) {
+            var subnet = this.additionalSubnets[i];
+            if (typeof subnet === 'string' && subnet.includes('/')) {
+                this.addIpsFromCidrSubnet(subnet);
             }
-            return null;
         }
+    };
+
+    addIpsFromCidrSubnet(cidr) {
+        var parts = cidr.split('/');
+        if (parts.length !== 2) {
+            this.log("Invalid CIDR notation: %s", cidr);
+            return;
+        }
+        
+        var networkIp = parts[0];
+        var maskBits = parseInt(parts[1]);
+        
+        if (maskBits < 8 || maskBits > 30) {
+            this.log("Unsupported subnet mask /%s for %s. Supported range is /8 to /30", maskBits, cidr);
+            return;
+        }
+        
+        var ipNumber = this.ipStringToNumber(networkIp);
+        if (!ipNumber) {
+            this.log("Invalid IP address in CIDR notation: %s", cidr);
+            return;
+        }
+        
+        var firstPossibleIpNumber = ipNumber & ((-1 << (32 - maskBits))); //network address
+        var lastPossibleIpNumber = firstPossibleIpNumber + Math.pow(2, (32 - maskBits)) - 1; // broadcast address
+        var possibleIpAddressesCount = lastPossibleIpNumber - firstPossibleIpNumber;
+        
+        this.log("Adding IPs from subnet %s (/%s)", cidr, maskBits);
+        
+        // add all addresses except network and broadcast
+        for (var j = 1; j < possibleIpAddressesCount; j++) {
+            var currentIpNumber = firstPossibleIpNumber + j;
+            var currentIpString = this.ipNumberToString(currentIpNumber);
+            if (this.ipList.indexOf(currentIpString) === -1) {
+                this.ipList.push(currentIpString);
+            }
+        }
+        
+        this.log("Added %s IP addresses from subnet %s", possibleIpAddressesCount - 1, cidr);
+    };
+
+    // Helper function to convert IP string to number
+    ipStringToNumber(ipString) {
+        var split = ipString.split('.', 4);
+        if (split.length === 4) {
+            var myInt = (
+                parseFloat(split[0] * 16777216)    /* 2^24 */
+                + parseFloat(split[1] * 65536)        /* 2^16 */
+                + parseFloat(split[2] * 256)        /* 2^8  */
+                + parseFloat(split[3])
+            );
+            return myInt;
+        }
+        return null;
+    };
+
+    // Helper function to convert number to IP string
+    ipNumberToString(ipNumber) {
+        var byte1 = (ipNumber >>> 24);
+        var byte2 = (ipNumber >>> 16) & 255;
+        var byte3 = (ipNumber >>> 8) & 255;
+        var byte4 = ipNumber & 255;
+        return (byte1 + '.' + byte2 + '.' + byte3 + '.' + byte4);
     };
 
     startSearching() {

@@ -37,8 +37,9 @@ Configuration sample (remove comments) :
     "platforms": [
             {
             "platform": "BleBoxPlatform", // Don't change this
-            "name": "SomePlatformName" // Custom platform name
-            "NEXT_SCAN_DELAY_IN_MIN" : 0 // (Optional, default: 0) How often platfrom should scan network for blebox devices( 0 - only once at startup, Other value - number of minutes beetween scaning) 
+            "name": "SomePlatformName", // Custom platform name
+            "NEXT_SCAN_DELAY_IN_MIN" : 0, // (Optional, default: 0) How often platfrom should scan network for blebox devices( 0 - only once at startup, Other value - number of minutes beetween scaning) 
+            "SUBNET" : ["192.168.1.0/24", "10.0.0.0/8"] // (Optional) Additional subnets to scan in CIDR notation. The system will automatically scan local network interfaces plus any additional subnets specified here.
         }
 
     ],
